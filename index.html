@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=5, viewport-fit=cover" />
+  <title>Open Maps — search, directions &amp; nearby places</title>
+  <meta name="description" content="A Google Maps style web map built entirely on OpenStreetMap data: place search, turn-by-turn directions, nearby places, saved places and map layers." />
+  <meta name="theme-color" content="#ffffff" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><circle cx='12' cy='12' r='11' fill='%231a73e8'/><path d='M12 6.2 7 14h3.4v4h3.2v-4H17z' fill='%23fff'/></svg>" />
+  <link rel="preconnect" href="https://tile.openstreetmap.org" />
+  <link rel="preconnect" href="https://unpkg.com" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <!-- Icon sprite -->
+  <svg class="sprite" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="i-menu" viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
+    <symbol id="i-directions" viewBox="0 0 24 24"><path d="M12 3v10"/><path d="M8 11l4 4 4-4" stroke-linejoin="round"/><path d="M4 21h16" stroke-linecap="round"/></symbol>
+    <symbol id="i-turn" viewBox="0 0 24 24"><path d="M12 21V9"/><path d="M7 13l5-5 5 5"/></symbol>
+    <symbol id="i-layers" viewBox="0 0 24 24"><path d="M12 3 3 8l9 5 9-5-9-5z"/><path d="M3 13l9 5 9-5"/></symbol>
+    <symbol id="i-locate" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><circle cx="12" cy="12" r="7.4"/><path d="M12 2v2.4M12 19.6V22M2 12h2.4M19.6 12H22"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+    <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 3.6 2.5 5.3 5.7.7-4.2 4 1.1 5.7-5.1-2.9-5.1 2.9 1.1-5.7-4.2-4 5.7-.7z" stroke-linejoin="round"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.4"/><path d="M12 7.6V12l3.2 2"/></symbol>
+    <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 21s7-5.4 7-11a7 7 0 1 0-14 0c0 5.6 7 11 7 11z"/><circle cx="12" cy="10" r="2.6"/></symbol>
+    <symbol id="i-car" viewBox="0 0 24 24"><path d="M4.5 16.5v2.2M19.5 16.5v2.2"/><path d="M3.4 16.5h17.2v-3.1l-1.9-4.6a2 2 0 0 0-1.9-1.3H7.2a2 2 0 0 0-1.9 1.3L3.4 13.4z" stroke-linejoin="round"/><circle cx="7.6" cy="13.6" r=".9" fill="currentColor" stroke="none"/><circle cx="16.4" cy="13.6" r=".9" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-bike" viewBox="0 0 24 24"><circle cx="5.6" cy="16.8" r="3.4"/><circle cx="18.4" cy="16.8" r="3.4"/><path d="M5.6 16.8 9.8 9h4.4l4.2 7.8"/><path d="M9.8 9H7.6M13.4 9l1.6-2.6h2"/></symbol>
+    <symbol id="i-walk" viewBox="0 0 24 24"><circle cx="13.2" cy="4.4" r="1.9" fill="currentColor" stroke="none"/><path d="M13.4 8.6 11 12.2l2.1 2.1V21"/><path d="M13.4 8.6 17 11.4M11 12.2 7.8 21"/></symbol>
+    <symbol id="i-share" viewBox="0 0 24 24"><path d="M9.5 13.5 19 6.5M14.6 6H19v4.4"/><path d="M17.5 13.5V19a1.4 1.4 0 0 1-1.4 1.4H5.4A1.4 1.4 0 0 1 4 19V8.3a1.4 1.4 0 0 1 1.4-1.4h5.2"/></symbol>
+    <symbol id="i-print" viewBox="0 0 24 24"><path d="M7 9V3.8h10V9"/><path d="M7 18H5a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2"/><path d="M7 14.4h10V21H7z"/></symbol>
+    <symbol id="i-swap" viewBox="0 0 24 24"><path d="M7 4v13M7 4 4 7M7 4l3 3"/><path d="M17 20V7M17 20l3-3M17 20l-3-3"/></symbol>
+    <symbol id="i-ruler" viewBox="0 0 24 24"><path d="M3.6 14.4 14.4 3.6l6 6-10.8 10.8z"/><path d="M7.2 10.8l2 2M10 8l1.4 1.4M12.8 5.2l2 2"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8.4" y="8.4" width="12" height="12" rx="1.6"/><path d="M15.6 4.4H5.2a1.6 1.6 0 0 0-1.6 1.6v10.4"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M4.5 12.5 9.5 17.5 19.5 6.5"/></symbol>
+    <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.4 2.3 3.6 5.2 3.6 8.5s-1.2 6.2-3.6 8.5c-2.4-2.3-3.6-5.2-3.6-8.5S9.6 5.8 12 3.5z"/></symbol>
+    <symbol id="i-phone" viewBox="0 0 24 24"><path d="M7.4 3.8 9.6 8l-2 1.8a11 11 0 0 0 6.6 6.6l1.8-2 4.2 2.2v3a2 2 0 0 1-2.2 2A17.4 17.4 0 0 1 2.4 6a2 2 0 0 1 2-2.2z" stroke-linejoin="round"/></symbol>
+    <symbol id="i-compass" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="m15.4 8.6-2.2 4.6-4.6 2.2 2.2-4.6z" stroke-linejoin="round"/></symbol>
+    <symbol id="i-uturn" viewBox="0 0 24 24"><path d="M8 20V10a4 4 0 0 1 8 0v6"/><path d="M4.6 13.6 8 10l3.4 3.6"/></symbol>
+    <symbol id="i-roundabout" viewBox="0 0 24 24"><circle cx="9.4" cy="13" r="4.6"/><path d="M14 13h6.4"/><path d="M17.4 9.6 20.8 13l-3.4 3.4"/></symbol>
+    <symbol id="i-flag" viewBox="0 0 24 24"><path d="M6 21V4"/><path d="M6 4.6h11.4l-2.2 4 2.2 4H6" stroke-linejoin="round"/></symbol>
+    <symbol id="i-food" viewBox="0 0 24 24"><path d="M8.6 3v5.4a2.4 2.4 0 0 0 4.8 0V3"/><path d="M11 8.4V21"/><path d="M17.6 3v18"/><path d="M17.6 3c2 1.7 2 6.4 0 8.1"/></symbol>
+    <symbol id="i-cafe" viewBox="0 0 24 24"><path d="M4.5 8h11v6.4a4 4 0 0 1-4 4h-3a4 4 0 0 1-4-4z" stroke-linejoin="round"/><path d="M15.5 9.2h1.4a2.4 2.4 0 0 1 0 4.8h-1.4"/><path d="M4 21h13"/></symbol>
+    <symbol id="i-bar" viewBox="0 0 24 24"><path d="M5.6 4h12.8l-6.4 8.2V19"/><path d="M9.4 3.4 14.6 8"/><path d="M8.6 21h6.8"/></symbol>
+    <symbol id="i-bed" viewBox="0 0 24 24"><path d="M3 19v-8h13.4a4.6 4.6 0 0 1 4.6 4.6V19"/><path d="M3 19h18"/><path d="M3 11V6.4"/><circle cx="6.6" cy="8" r="1.6"/></symbol>
+    <symbol id="i-cart" viewBox="0 0 24 24"><path d="M2.6 4h2.3l2.5 10.6h10.5l2.1-7.4H6" stroke-linejoin="round"/><circle cx="9.4" cy="18.6" r="1.5"/><circle cx="17.4" cy="18.6" r="1.5"/></symbol>
+    <symbol id="i-fuel" viewBox="0 0 24 24"><path d="M4.6 21V5.4a2 2 0 0 1 2-2h4.2a2 2 0 0 1 2 2V21"/><path d="M3.4 21h10.8"/><path d="M4.6 9.4h8.2"/><path d="M15.4 9h2.2a2.4 2.4 0 0 1 2.4 2.4v5.2a1.6 1.6 0 0 0 3.2 0V9l-2.6-2.6"/></symbol>
+    <symbol id="i-cross" viewBox="0 0 24 24"><path d="M9.6 3.6h4.8v6h6v4.8h-6v6H9.6v-6h-6V9.6h6z" stroke-linejoin="round"/></symbol>
+    <symbol id="i-bank" viewBox="0 0 24 24"><path d="M3 9.4 12 4l9 5.4"/><path d="M5.6 20V11M12 20V11M18.4 20V11"/><path d="M3 20h18"/></symbol>
+    <symbol id="i-parking" viewBox="0 0 24 24"><path d="M8.6 20.4V4h5.2a4.6 4.6 0 0 1 0 9.2H8.6"/></symbol>
+    <symbol id="i-plug" viewBox="0 0 24 24"><path d="M9.4 3v4.6M14.6 3v4.6"/><path d="M6.8 7.6h10.4v2.8a5.2 5.2 0 0 1-10.4 0z" stroke-linejoin="round"/><path d="M12 15.6v5.4"/></symbol>
+    <symbol id="i-tree" viewBox="0 0 24 24"><path d="M12 3 5.4 12.4h13.2z" stroke-linejoin="round"/><path d="M12 8.6 6.6 16.4h10.8z" stroke-linejoin="round"/><path d="M12 16.4V21"/></symbol>
+  </svg>
+
+  <div id="app">
+    <div id="map" role="application" aria-label="Interactive map"></div>
+
+    <!-- Top bar -->
+    <header class="topbar">
+      <div class="search-shell">
+        <button id="menu-btn" class="icon-btn" aria-label="Main menu" title="Menu">
+          <svg class="ic"><use href="#i-menu" /></svg>
+        </button>
+        <div class="search-box">
+          <svg class="ic search-ic" aria-hidden="true"><use href="#i-search" /></svg>
+          <input id="search-input" type="text" autocomplete="off" spellcheck="false"
+                 placeholder="Search OpenStreetMap" aria-label="Search places"
+                 aria-autocomplete="list" aria-controls="suggestions" role="combobox" aria-expanded="false" />
+          <button id="clear-btn" class="icon-btn small hidden" aria-label="Clear search">
+            <svg class="ic"><use href="#i-close" /></svg>
+          </button>
+          <span class="search-spinner hidden" id="search-spinner" aria-hidden="true"></span>
+          <span class="v-divider"></span>
+          <button id="dir-btn" class="icon-btn dir-btn" aria-label="Directions" title="Directions">
+            <svg class="ic"><use href="#i-directions" /></svg>
+          </button>
+          <div id="suggestions" class="suggestions hidden" role="listbox" aria-label="Search suggestions"></div>
+        </div>
+      </div>
+
+      <div class="topbar-right">
+        <button class="chip" id="saved-btn">
+          <svg class="ic"><use href="#i-star" /></svg><span>Saved</span>
+        </button>
+        <button class="chip" id="recents-btn">
+          <svg class="ic"><use href="#i-clock" /></svg><span>Recents</span>
+        </button>
+        <button class="avatar" id="avatar-btn" aria-label="Account">M</button>
+      </div>
+    </header>
+
+    <!-- Side panel -->
+    <aside class="panel hidden" id="panel" aria-live="polite">
+      <div class="panel-loading" id="panel-loading" hidden><div class="bar"></div></div>
+
+      <!-- Place view -->
+      <section class="view" id="view-place" hidden>
+        <div class="place-head">
+          <button class="icon-btn back" data-close-panel aria-label="Close place details">
+            <svg class="ic"><use href="#i-back" /></svg>
+          </button>
+          <div class="place-head-text">
+            <h1 id="place-title" class="place-title">Place</h1>
+            <p id="place-sub" class="place-sub"></p>
+          </div>
+          <button class="icon-btn" id="place-save" aria-label="Save place" title="Save">
+            <svg class="ic"><use href="#i-star" /></svg>
+          </button>
+        </div>
+        <div class="place-preview" id="place-preview" hidden></div>
+        <div class="action-row" id="place-actions">
+          <button class="action" data-act="directions"><span class="action-ic blue"><svg class="ic"><use href="#i-directions" /></svg></span><span>Directions</span></button>
+          <button class="action" data-act="save"><span class="action-ic"><svg class="ic"><use href="#i-star" /></svg></span><span>Save</span></button>
+          <button class="action" data-act="nearby"><span class="action-ic"><svg class="ic"><use href="#i-search" /></svg></span><span>Nearby</span></button>
+          <button class="action" data-act="share"><span class="action-ic"><svg class="ic"><use href="#i-share" /></svg></span><span>Share</span></button>
+        </div>
+        <div class="place-body" id="place-body"></div>
+      </section>
+
+      <!-- Directions view -->
+      <section class="view" id="view-directions" hidden>
+        <div class="dir-head">
+          <button class="icon-btn back" data-close-panel aria-label="Close directions">
+            <svg class="ic"><use href="#i-back" /></svg>
+          </button>
+          <div class="mode-tabs" role="tablist" aria-label="Travel mode">
+            <button class="mode-tab is-active" data-mode="car" role="tab" aria-selected="true" title="Driving">
+              <svg class="ic"><use href="#i-car" /></svg><span>Driving</span>
+            </button>
+            <button class="mode-tab" data-mode="bike" role="tab" aria-selected="false" title="Cycling">
+              <svg class="ic"><use href="#i-bike" /></svg><span>Cycling</span>
+            </button>
+            <button class="mode-tab" data-mode="foot" role="tab" aria-selected="false" title="Walking">
+              <svg class="ic"><use href="#i-walk" /></svg><span>Walking</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="dir-inputs">
+          <div class="dir-row">
+            <span class="route-dot dot-a" aria-hidden="true"></span>
+            <input id="from-input" type="text" placeholder="Choose starting point" autocomplete="off" spellcheck="false" aria-label="Starting point" />
+            <button class="icon-btn small" id="from-clear" aria-label="Clear start" hidden><svg class="ic"><use href="#i-close" /></svg></button>
+          </div>
+          <div class="dir-row">
+            <span class="route-dot dot-b" aria-hidden="true"></span>
+            <input id="to-input" type="text" placeholder="Choose destination" autocomplete="off" spellcheck="false" aria-label="Destination" />
+            <button class="icon-btn small" id="to-clear" aria-label="Clear destination" hidden><svg class="ic"><use href="#i-close" /></svg></button>
+          </div>
+          <div class="dir-swap">
+            <button class="icon-btn" id="swap-btn" aria-label="Swap start and destination" title="Swap">
+              <svg class="ic"><use href="#i-swap" /></svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="dir-opts">
+          <button class="chip plain" id="now-btn">
+            <svg class="ic"><use href="#i-clock" /></svg><span id="now-label">Leave now</span>
+          </button>
+          <label class="switch">
+            <input type="checkbox" id="alt-toggle" checked />
+            <span class="track"><span class="knob"></span></span>
+            <span class="switch-label">Alternatives</span>
+          </label>
+        </div>
+
+        <div class="routes" id="routes"></div>
+        <div class="steps" id="steps"></div>
+        <div class="dir-footer" id="dir-footer" hidden>
+          <button class="text-btn" id="print-btn"><svg class="ic"><use href="#i-print" /></svg>Print</button>
+          <button class="text-btn" id="copy-link-btn"><svg class="ic"><use href="#i-copy" /></svg>Copy link</button>
+        </div>
+      </section>
+
+      <!-- List view (results / saved / recents / nearby) -->
+      <section class="view" id="view-list" hidden>
+        <div class="list-head">
+          <button class="icon-btn back" data-close-panel aria-label="Close list">
+            <svg class="ic"><use href="#i-back" /></svg>
+          </button>
+          <div>
+            <h2 id="list-title">Results</h2>
+            <p id="list-sub" class="place-sub"></p>
+          </div>
+        </div>
+        <div class="result-list" id="list-items"></div>
+      </section>
+    </aside>
+
+    <!-- Map controls -->
+    <div class="map-ctrls">
+      <button class="map-btn" id="layers-btn" aria-label="Map layers" title="Layers">
+        <svg class="ic"><use href="#i-layers" /></svg>
+      </button>
+      <button class="map-btn" id="compass-btn" aria-label="Reset view to search result" title="Reset view">
+        <svg class="ic"><use href="#i-compass" /></svg>
+      </button>
+      <button class="map-btn" id="locate-btn" aria-label="Show my location" title="Your location">
+        <svg class="ic"><use href="#i-locate" /></svg>
+      </button>
+      <div class="zoom-group">
+        <button class="map-btn zoom" id="zoom-in" aria-label="Zoom in"><svg class="ic"><use href="#i-plus" /></svg></button>
+        <button class="map-btn zoom" id="zoom-out" aria-label="Zoom out"><svg class="ic"><use href="#i-minus" /></svg></button>
+      </div>
+    </div>
+
+    <!-- Layers panel -->
+    <div class="layers-panel hidden" id="layers-panel" role="dialog" aria-label="Map layers">
+      <div class="layers-head">Map type</div>
+      <div class="layer-grid" id="layer-grid"></div>
+      <div class="layers-note">
+        All map data &#169; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors.
+      </div>
+    </div>
+
+    <!-- Context menu -->
+    <div class="ctx-menu hidden" id="ctx-menu" role="menu"></div>
+
+    <!-- Measure bar -->
+    <div class="measure-bar hidden" id="measure-bar" role="status">
+      <span class="measure-total" id="measure-total">0 m</span>
+      <span class="measure-hint">Click the map to add points</span>
+      <button class="text-btn" id="measure-clear">Clear</button>
+      <button class="text-btn" id="measure-done">Done</button>
+    </div>
+
+    <div class="hint-pill" id="hint-pill">Search a place or click the map</div>
+    <div class="toast hidden" id="toast" role="status"></div>
+  </div>
+
+  <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script defer src="js/config.js"></script>
+  <script defer src="js/util.js"></script>
+  <script defer src="js/mapctrl.js"></script>
+  <script defer src="js/places.js"></script>
+  <script defer src="js/directions.js"></script>
+  <script defer src="js/app.js"></script>
+</body>
+</html>
