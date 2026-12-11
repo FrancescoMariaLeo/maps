@@ -365,44 +365,51 @@ GM.places = (function () {
   }
 
   function renderPreview(item) {
-    const el = document.getElementById("place-preview");
+    const container = document.getElementById("place-preview");
     if (state.previewMap) {
       state.previewMap.remove();
       state.previewMap = null;
     }
-    el.innerHTML = "";
-    el.hidden = false;
+    container.innerHTML = "";
+    container.hidden = false;
 
-    const map = L.map(el, {
-      center: [item.lat, item.lon],
-      zoom: 15,
-      zoomControl: false,
-      attributionControl: false,
-      dragging: false,
-      scrollWheelZoom: false,
-      doubleClickZoom: false,
-      boxZoom: false,
-      keyboard: false,
-      touchZoom: false,
-      tap: false
-    });
     const base = GM.mapctrl.currentBase();
-    L.tileLayer(base.url, {
-      maxZoom: 19,
-      maxNativeZoom: base.maxZoom,
-      className: base.night ? "tiles-night" : ""
-    }).addTo(map);
-    L.marker([item.lat, item.lon], {
-      icon: L.divIcon({
-        className: "gm-pin-wrap",
-        html: '<div class="gm-dot"></div>',
-        iconSize: [18, 18],
-        iconAnchor: [9, 9]
-      }),
-      interactive: false
-    }).addTo(map);
-    state.previewMap = map;
-    setTimeout(function () { if (state.previewMap) state.previewMap.invalidateSize(); }, 80);
+    const style = {
+      version: 8,
+      sources: {
+        base: {
+          type: "raster",
+          tiles: [base.url],
+          tileSize: 256,
+          maxzoom: base.maxZoom
+        }
+      },
+      layers: [{ id: "base", type: "raster", source: "base" }]
+    };
+
+    try {
+      const mini = new maplibregl.Map({
+        container: container,
+        style: style,
+        center: [item.lon, item.lat],
+        zoom: 15,
+        interactive: false,
+        attributionControl: false,
+        fadeDuration: 0
+      });
+      container.classList.toggle("map-night", !!base.night);
+
+      const pin = document.createElement("div");
+      pin.className = "gm-pin-wrap";
+      pin.innerHTML = '<div class="gm-dot"></div>';
+      new maplibregl.Marker({ element: pin, anchor: "center" })
+        .setLngLat([item.lon, item.lat])
+        .addTo(mini);
+
+      state.previewMap = mini;
+    } catch (error) {
+      container.hidden = true;
+    }
   }
 
   function updateSaveButton(item) {
@@ -511,20 +518,20 @@ GM.places = (function () {
         '<button class="popup-link" data-popup="place">Details</button>' +
       "</div>";
 
-    const popup = L.popup({ closeButton: true, offset: [0, -6], maxWidth: 260 })
-      .setLatLng([poi.lat, poi.lon])
-      .setContent(html)
-      .openOn(map);
+    const popup = new maplibregl.Popup({ closeButton: true, offset: 14, maxWidth: "280px", className: "gm-popup" })
+      .setLngLat([poi.lon, poi.lat])
+      .setHTML(html)
+      .addTo(map);
 
     const el = popup.getElement();
     if (el) {
       el.querySelector('[data-popup="dir"]').addEventListener("click", function () {
         GM.directions.setDestination({ name: poi.name, lat: poi.lat, lon: poi.lon, context: poi.context });
-        map.closePopup();
+        popup.remove();
       });
       el.querySelector('[data-popup="place"]').addEventListener("click", function () {
         showPlace(poi, { fly: false });
-        map.closePopup();
+        popup.remove();
       });
     }
   }

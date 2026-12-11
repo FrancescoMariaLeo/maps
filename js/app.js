@@ -18,8 +18,8 @@ GM.app = (function () {
       GM.mapctrl.init(document.getElementById("map"));
     } catch (error) {
       document.getElementById("map").innerHTML =
-        '<div style="padding:40px;font:14px/1.5 sans-serif;color:#5f6368">The map library could not load. ' +
-        "This app needs a connection to fetch Leaflet and OpenStreetMap tiles.</div>";
+        '<div style="padding:40px;font:14px/1.5 sans-serif;color:#5f6368">The 3D map engine could not start. ' +
+        "This app needs WebGL, a connection to unpkg.com for MapLibre GL, and access to OpenStreetMap tiles.</div>";
       return;
     }
 
@@ -28,6 +28,23 @@ GM.app = (function () {
     wireChrome();
     restoreFromUrl();
     scheduleHint();
+
+    GM.mapctrl.onReady(function () {
+      const deepLink = location.hash.replace(/^#/, "").length > 0;
+      if (!deepLink) GM.mapctrl.set3D(true);
+      updateCompass({
+        bearing: GM.mapctrl.map().getBearing(),
+        pitch: GM.mapctrl.map().getPitch(),
+        zoom: GM.mapctrl.map().getZoom()
+      });
+    });
+  }
+
+  function updateCompass(view) {
+    const needle = document.getElementById("compass-needle");
+    if (needle) needle.style.transform = "rotate(" + (-view.bearing) + "deg)";
+    const tilt = document.getElementById("tilt-btn");
+    if (tilt) tilt.classList.toggle("is-active", view.pitch >= 20);
   }
 
   /* ---- stores ------------------------------------------------------------ */
@@ -178,8 +195,27 @@ GM.app = (function () {
     });
 
     document.getElementById("compass-btn").addEventListener("click", function () {
-      resetView();
+      GM.mapctrl.resetNorth();
     });
+
+    document.getElementById("tilt-btn").addEventListener("click", function () {
+      const on = GM.mapctrl.toggle3D();
+      if (on) {
+        const toggle = document.getElementById("buildings-toggle");
+        if (toggle) toggle.checked = true;
+        GM.buildings.setEnabled(true);
+      }
+    });
+
+    const buildingsToggle = document.getElementById("buildings-toggle");
+    if (buildingsToggle) {
+      buildingsToggle.addEventListener("change", function () {
+        const on = buildingsToggle.checked;
+        GM.buildings.setEnabled(on);
+        if (on) GM.mapctrl.set3D(true);
+        else GM.mapctrl.set3D(false);
+      });
+    }
 
     document.getElementById("layers-btn").addEventListener("click", function (event) {
       event.stopPropagation();
@@ -211,6 +247,14 @@ GM.app = (function () {
 
     GM.mapctrl.onMapClick(onMapClick);
     GM.mapctrl.onContextMenu(onMapContextMenu);
+    GM.mapctrl.onViewChange(updateCompass);
+
+    if (GM.buildings) {
+      GM.buildings.onStatus(function (message) {
+        const node = document.getElementById("buildings-status");
+        if (node) node.textContent = message;
+      });
+    }
 
     document.addEventListener("click", function (event) {
       if (!event.target.closest(".layers-panel") && !event.target.closest("#layers-btn")) {
@@ -306,7 +350,7 @@ GM.app = (function () {
     });
 
     menu.classList.remove("hidden");
-    const point = GM.mapctrl.map().latLngToContainerPoint(latlng);
+    const point = GM.mapctrl.project(latlng);
     const rect = menu.getBoundingClientRect();
     menu.style.left = Math.max(8, Math.min(point.x + 8, window.innerWidth - rect.width - 12)) + "px";
     menu.style.top = Math.max(8, Math.min(point.y + 8, window.innerHeight - rect.height - 12)) + "px";
@@ -442,18 +486,6 @@ GM.app = (function () {
 
   function setLocating(on) {
     document.getElementById("locate-btn").classList.toggle("is-locating", !!on);
-  }
-
-  function resetView() {
-    const place = GM.places.currentPlace();
-    const dirs = GM.directions.state;
-    if (currentView === "directions" && dirs.routes.length) {
-      GM.mapctrl.fitRoute([80, 80]);
-    } else if (place && currentView === "place") {
-      GM.mapctrl.setView(place.lat, place.lon, 16);
-    } else {
-      GM.mapctrl.setView(cfg.center[0], cfg.center[1], cfg.zoom);
-    }
   }
 
   /* ---- saved / recents --------------------------------------------------- */

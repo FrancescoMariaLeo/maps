@@ -4,12 +4,12 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=5, viewport-fit=cover" />
   <title>Open Maps — search, directions &amp; nearby places</title>
-  <meta name="description" content="A Google Maps style web map built entirely on OpenStreetMap data: place search, turn-by-turn directions, nearby places, saved places and map layers." />
+  <meta name="description" content="A Google Maps style web map built entirely on OpenStreetMap data: place search, turn-by-turn directions, 3D buildings, nearby places and map layers." />
   <meta name="theme-color" content="#ffffff" />
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><circle cx='12' cy='12' r='11' fill='%231a73e8'/><path d='M12 6.2 7 14h3.4v4h3.2v-4H17z' fill='%23fff'/></svg>" />
   <link rel="preconnect" href="https://tile.openstreetmap.org" />
   <link rel="preconnect" href="https://unpkg.com" />
-  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" />
   <link rel="stylesheet" href="css/styles.css" />
 </head>
 <body>
@@ -53,6 +53,7 @@
     <symbol id="i-bank" viewBox="0 0 24 24"><path d="M3 9.4 12 4l9 5.4"/><path d="M5.6 20V11M12 20V11M18.4 20V11"/><path d="M3 20h18"/></symbol>
     <symbol id="i-parking" viewBox="0 0 24 24"><path d="M8.6 20.4V4h5.2a4.6 4.6 0 0 1 0 9.2H8.6"/></symbol>
     <symbol id="i-plug" viewBox="0 0 24 24"><path d="M9.4 3v4.6M14.6 3v4.6"/><path d="M6.8 7.6h10.4v2.8a5.2 5.2 0 0 1-10.4 0z" stroke-linejoin="round"/><path d="M12 15.6v5.4"/></symbol>
+    <symbol id="i-3d" viewBox="0 0 24 24"><path d="M12 2.8 20.6 7.5v9L12 21.2 3.4 16.5v-9z" stroke-linejoin="round"/><path d="M3.4 7.5 12 12.2l8.6-4.7"/><path d="M12 12.2v9"/></symbol>
     <symbol id="i-tree" viewBox="0 0 24 24"><path d="M12 3 5.4 12.4h13.2z" stroke-linejoin="round"/><path d="M12 8.6 6.6 16.4h10.8z" stroke-linejoin="round"/><path d="M12 16.4V21"/></symbol>
   </svg>
 
@@ -197,8 +198,13 @@
       <button class="map-btn" id="layers-btn" aria-label="Map layers" title="Layers">
         <svg class="ic"><use href="#i-layers" /></svg>
       </button>
-      <button class="map-btn" id="compass-btn" aria-label="Reset view to search result" title="Reset view">
-        <svg class="ic"><use href="#i-compass" /></svg>
+      <button class="map-btn" id="compass-btn" aria-label="Reset bearing to north" title="Reset to north">
+        <span class="compass-needle" id="compass-needle">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.6 16.4 12H7.6z" fill="#ea4335"/><path d="M12 21.4 7.6 12h8.8z" fill="#bdc1c6"/></svg>
+        </span>
+      </button>
+      <button class="map-btn" id="tilt-btn" aria-label="Toggle 3D buildings" title="3D buildings">
+        <svg class="ic"><use href="#i-3d" /></svg>
       </button>
       <button class="map-btn" id="locate-btn" aria-label="Show my location" title="Your location">
         <svg class="ic"><use href="#i-locate" /></svg>
@@ -213,6 +219,14 @@
     <div class="layers-panel hidden" id="layers-panel" role="dialog" aria-label="Map layers">
       <div class="layers-head">Map type</div>
       <div class="layer-grid" id="layer-grid"></div>
+      <div class="layers-row">
+        <label class="switch">
+          <input type="checkbox" id="buildings-toggle" checked />
+          <span class="track"><span class="knob"></span></span>
+          <span class="switch-label">3D buildings</span>
+        </label>
+        <p class="layers-status" id="buildings-status">Tilt the map to load OSM buildings</p>
+      </div>
       <div class="layers-note">
         All map data &#169; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors.
       </div>
@@ -229,14 +243,15 @@
       <button class="text-btn" id="measure-done">Done</button>
     </div>
 
-    <div class="hint-pill" id="hint-pill">Search a place or click the map</div>
+    <div class="hint-pill" id="hint-pill">Search a place, or drag with the right mouse button to tilt</div>
     <div class="toast hidden" id="toast" role="status"></div>
   </div>
 
-  <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script defer src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
   <script defer src="js/config.js"></script>
   <script defer src="js/util.js"></script>
   <script defer src="js/mapctrl.js"></script>
+  <script defer src="js/buildings.js"></script>
   <script defer src="js/places.js"></script>
   <script defer src="js/directions.js"></script>
   <script defer src="js/app.js"></script>

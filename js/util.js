@@ -140,10 +140,20 @@ GM.api = (function () {
   }
 
   async function request(url, options, timeoutMs) {
+    const init = Object.assign({}, options || {});
+    const external = init.signal || null;
+    delete init.noCache;
+
     const controller = new AbortController();
     const timer = setTimeout(function () { controller.abort(); }, timeoutMs || 15000);
+    const forwardAbort = function () { controller.abort(); };
+    if (external) {
+      if (external.aborted) controller.abort();
+      else external.addEventListener("abort", forwardAbort);
+    }
+
     try {
-      const response = await fetch(url, Object.assign({ signal: controller.signal }, options || {}));
+      const response = await fetch(url, Object.assign(init, { signal: controller.signal }));
       if (!response.ok) {
         if (response.status === 429) throw new Error("Too many requests. Wait a moment and try again.");
         if (response.status === 404) throw new Error("Not found.");
@@ -151,20 +161,27 @@ GM.api = (function () {
       }
       return await response.json();
     } catch (error) {
-      if (error.name === "AbortError") throw new Error("The request timed out. Check your connection.");
+      if (error.name === "AbortError") {
+        if (external && external.aborted) throw error;
+        throw new Error("The request timed out. Check your connection.");
+      }
       if (error instanceof TypeError) throw new Error("Network unavailable. This app needs internet for OSM tiles and search.");
       throw error;
     } finally {
       clearTimeout(timer);
+      if (external) external.removeEventListener("abort", forwardAbort);
     }
   }
 
   async function json(url, options, timeoutMs) {
+    const noCache = !!(options && options.noCache);
     const key = url + (options && options.body ? "|" + options.body : "");
-    const hit = cacheGet(key);
-    if (hit) return hit;
+    if (!noCache) {
+      const hit = cacheGet(key);
+      if (hit) return hit;
+    }
     const data = await request(url, options, timeoutMs);
-    cacheSet(key, data);
+    if (!noCache) cacheSet(key, data);
     return data;
   }
 
@@ -262,12 +279,15 @@ GM.api = (function () {
     return data;
   }
 
-  async function overpass(ql) {
+  async function overpass(ql, options) {
+    options = options || {};
     const body = "data=" + encodeURIComponent(ql);
     const data = await json(cfg.endpoints.overpass, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: body
+      body: body,
+      signal: options.signal || null,
+      noCache: options.cache === false || options.noCache === true
     }, 30000);
     return data && data.elements ? data.elements : [];
   }
