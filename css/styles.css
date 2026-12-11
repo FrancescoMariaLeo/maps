@@ -940,6 +940,23 @@ a:hover { text-decoration: underline; }
 .measure-total { font-size: 15px; font-weight: 500; }
 .measure-hint { color: var(--muted); }
 
+.map-status {
+  position: absolute;
+  top: calc(var(--top-h) + 8px);
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(32, 33, 36, .86);
+  color: #fff;
+  font-size: 12.5px;
+  padding: 7px 14px;
+  border-radius: 16px;
+  z-index: 1180;
+  pointer-events: none;
+  max-width: min(88vw, 420px);
+  text-align: center;
+  backdrop-filter: blur(3px);
+}
+
 .hint-pill {
   position: absolute;
   left: 50%;
@@ -1094,7 +1111,7 @@ a:hover { text-decoration: underline; }
    Print — directions sheet
    -------------------------------------------------------------------------- */
 @media print {
-  #map, .topbar, .map-ctrls, .layers-panel, .ctx-menu, .toast, .hint-pill,
+  #map, .topbar, .map-ctrls, .layers-panel, .ctx-menu, .toast, .hint-pill, .map-status,
   .measure-bar, .dir-inputs .dir-swap, .dir-opts, .mode-tabs, .dir-footer,
   .place-preview, .action-row, .panel-loading { display: none !important; }
 

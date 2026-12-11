@@ -8,7 +8,8 @@ GM.config = {
   endpoints: {
     nominatim: "https://nominatim.openstreetmap.org",
     osrm: "https://router.project-osrm.org",
-    overpass: "https://overpass-api.de/api/interpreter"
+    overpass: "https://overpass-api.de/api/interpreter",
+    overpassMirror: "https://overpass.kumi.systems/api/interpreter"
   },
 
   profiles: { car: "driving", bike: "cycling", foot: "walking" },

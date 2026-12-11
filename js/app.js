@@ -9,6 +9,7 @@ GM.app = (function () {
   let busyCount = 0;
   let toastTimer = 0;
   let hintTimer = 0;
+  let mapStatusTimer = 0;
 
   const list = { saved: [], recents: [] };
 
@@ -38,6 +39,22 @@ GM.app = (function () {
         zoom: GM.mapctrl.map().getZoom()
       });
     });
+  }
+
+  function showMapStatus(message) {
+    const node = document.getElementById("map-status");
+    if (!node) return;
+    clearTimeout(mapStatusTimer);
+    if (!message) {
+      node.classList.add("hidden");
+      return;
+    }
+    node.textContent = message;
+    node.classList.remove("hidden");
+    if (/buildings from|No buildings|Zoom in|unavailable/.test(message)) {
+      const persistent = /unavailable/.test(message);
+      mapStatusTimer = setTimeout(function () { node.classList.add("hidden"); }, persistent ? 8000 : 3400);
+    }
   }
 
   function updateCompass(view) {
@@ -253,6 +270,7 @@ GM.app = (function () {
       GM.buildings.onStatus(function (message) {
         const node = document.getElementById("buildings-status");
         if (node) node.textContent = message;
+        showMapStatus(message);
       });
     }
 

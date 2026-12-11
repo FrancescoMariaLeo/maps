@@ -27,6 +27,7 @@ GM.buildings = (function () {
       type: "fill-extrusion",
       source: "buildings",
       minzoom: 13,
+      layout: { visibility: "none" },
       paint: {
         "fill-extrusion-color": ["get", "color"],
         "fill-extrusion-height": ["get", "height"],
@@ -37,8 +38,8 @@ GM.buildings = (function () {
     });
     layer = true;
 
-    map.on("moveend", function () { schedule(false); });
-    map.on("pitch", function () { schedule(false); });
+    map.on("moveend", onViewChange);
+    map.on("pitch", onViewChange);
     sync();
     return true;
   }
@@ -48,19 +49,37 @@ GM.buildings = (function () {
     return !!(enabled && map && layer && map.getPitch() >= 18 && map.getZoom() >= 14);
   }
 
+  function setVisible(visible) {
+    if (!map || !map.getLayer("buildings-3d")) return;
+    map.setLayoutProperty("buildings-3d", "visibility", visible ? "visible" : "none");
+  }
+
+  function hide() {
+    setVisible(false);
+    setData(EMPTY);
+    last.key = null;
+    if (enabled && map.getPitch() >= 18 && map.getZoom() < 14) {
+      status("Zoom in to load 3D buildings");
+    }
+  }
+
   function sync() {
     if (!map || !map.getLayer("buildings-3d")) return;
-    const visible = shouldShow();
-    map.setLayoutProperty("buildings-3d", "visibility", visible ? "visible" : "none");
-    if (!visible) {
-      setData(EMPTY);
-      last.key = null;
-      if (enabled && map.getPitch() >= 18 && map.getZoom() < 14) {
-        status("Zoom in to load 3D buildings");
-      }
+    if (!shouldShow()) {
+      hide();
       return;
     }
     schedule(true);
+  }
+
+  /* Flattening hides instantly; tilting waits for the camera to settle. */
+  function onViewChange() {
+    if (!map || !layer) return;
+    if (!shouldShow()) {
+      hide();
+      return;
+    }
+    schedule(false);
   }
 
   function schedule(immediate) {
@@ -72,6 +91,7 @@ GM.buildings = (function () {
   /* ---- fetch -------------------------------------------------------------- */
   async function refresh(force) {
     if (!shouldShow()) { sync(); return; }
+    setVisible(true);
 
     const bounds = map.getBounds();
     const south = bounds.getSouth();
@@ -94,13 +114,21 @@ GM.buildings = (function () {
 
     status("Loading 3D buildings\u2026");
 
-    const ql = "[out:json][timeout:25];way[\"building\"](" +
-      south.toFixed(5) + "," + west.toFixed(5) + "," + north.toFixed(5) + "," + east.toFixed(5) +
-      ");out geom 2500;";
+    const bbox = south.toFixed(5) + "," + west.toFixed(5) + "," + north.toFixed(5) + "," + east.toFixed(5);
+    const head = "[out:json][timeout:25];way[\"building\"](" + bbox + ");";
+    const ql = head + "out geom 2500;";
 
     try {
-      const elements = await GM.api.overpass(ql, { signal: signal, cache: false });
+      let elements;
+      try {
+        elements = await query(ql, signal);
+      } catch (queryError) {
+        if (signal.aborted) return;
+        if (!/HTTP 400/.test(queryError.message || "")) throw queryError;
+        elements = await query(head + "out geom;", signal);
+      }
       if (signal.aborted) return;
+      elements = elements.slice(0, 3000);
 
       const features = [];
       elements.forEach(function (element) {
@@ -109,6 +137,7 @@ GM.buildings = (function () {
       });
 
       setData({ type: "FeatureCollection", features: features });
+      setVisible(true);
       last.count = features.length;
       status(features.length
         ? features.length + " buildings from OpenStreetMap"
@@ -120,13 +149,31 @@ GM.buildings = (function () {
     }
   }
 
+  /* Try the main Overpass instance, then the mirror. */
+  async function query(ql, signal) {
+    try {
+      return await GM.api.overpass(ql, { signal: signal, cache: false });
+    } catch (error) {
+      if (signal.aborted || !cfg.endpoints.overpassMirror) throw error;
+      return await GM.api.overpass(ql, {
+        signal: signal,
+        cache: false,
+        endpoint: cfg.endpoints.overpassMirror
+      });
+    }
+  }
+
   function toFeature(element) {
     const tags = element.tags || {};
     if (tags.building === "no" || tags.building === "roof") return null;
     const geometry = element.geometry;
     if (!geometry || geometry.length < 4) return null;
 
-    const ring = geometry.map(function (point) { return [point.lon, point.lat]; });
+    const ring = [];
+    geometry.forEach(function (point) {
+      if (point && point.lon != null && point.lat != null) ring.push([point.lon, point.lat]);
+    });
+    if (ring.length < 4) return null;
     const first = ring[0];
     const final = ring[ring.length - 1];
     if (first[0] !== final[0] || first[1] !== final[1]) ring.push([first[0], first[1]]);

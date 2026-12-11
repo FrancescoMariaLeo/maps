@@ -282,13 +282,17 @@ GM.api = (function () {
   async function overpass(ql, options) {
     options = options || {};
     const body = "data=" + encodeURIComponent(ql);
-    const data = await json(cfg.endpoints.overpass, {
+    const endpoint = options.endpoint || cfg.endpoints.overpass;
+    const data = await json(endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: body,
       signal: options.signal || null,
       noCache: options.cache === false || options.noCache === true
     }, 30000);
+    if (data && data.remark && (!data.elements || !data.elements.length)) {
+      throw new Error(String(data.remark).replace(/^runtime error:\s*/i, "").slice(0, 120));
+    }
     return data && data.elements ? data.elements : [];
   }
 
