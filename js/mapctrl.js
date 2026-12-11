@@ -1,113 +1,168 @@
-/* Leaflet map controller: base layers, markers, route rendering, measuring. */
+/* MapLibre GL controller: WebGL map, raster OSM basemaps, markers, routes,
+   turn-by-turn geometry, measuring and 3D tilt. */
 window.GM = window.GM || {};
 
 GM.mapctrl = (function () {
   const cfg = GM.config;
+
   let map = null;
-  let baseLayers = {};
-  let current = null;
   let currentId = "standard";
-  let scale = null;
+  let ready = false;
 
   const markers = { dest: null, origin: null, me: null };
-  const accuracy = { circle: null };
-  const overlays = { results: new Map(), pois: new Map(), activeId: null };
-  const routes = { layers: [], data: null, active: 0 };
+  const results = new Map();
+  const pois = new Map();
+  const route = { data: null, active: 0, mode: "car" };
+  const measureState = { on: false, points: [] };
+  const pending = { routes: null };
+  const hooks = {
+    mapClick: null,
+    contextMenu: null,
+    routeSelect: null,
+    poiSelect: null,
+    viewChange: null,
+    ready: null
+  };
 
-  const hooks = { mapClick: null, contextMenu: null, routeSelect: null, poiSelect: null };
+  function emptyFC() {
+    return { type: "FeatureCollection", features: [] };
+  }
 
-  const icons = {};
+  /* ---- style ------------------------------------------------------------- */
+  function buildStyle() {
+    const sources = {};
+    const layers = [{ id: "background", type: "background", paint: { "background-color": "#dfe3e8" } }];
 
-  function icon(kind, scale) {
-    const key = kind + (scale || 1);
-    if (icons[key]) return icons[key];
+    cfg.baseLayers.forEach(function (def) {
+      sources["base-" + def.id] = {
+        type: "raster",
+        tiles: [def.url],
+        tileSize: 256,
+        minzoom: 0,
+        maxzoom: def.maxZoom,
+        attribution: def.attribution
+      };
+      layers.push({
+        id: "base-" + def.id,
+        type: "raster",
+        source: "base-" + def.id,
+        layout: { visibility: def.id === currentId ? "visible" : "none" },
+        paint: { "raster-fade-duration": 120 }
+      });
+    });
+
+    return {
+      version: 8,
+      sources: sources,
+      layers: layers,
+      light: { anchor: "viewport", color: "#ffffff", intensity: 0.45, position: [1.2, 210, 30] }
+    };
+  }
+
+  /* ---- element factories -------------------------------------------------- */
+  function pinSvg(scale) {
     const w = Math.round(27 * (scale || 1));
     const h = Math.round(43 * (scale || 1));
-    const color = kind === "active" ? "#ea4335" : "#ea4335";
-    const svg =
-      '<svg class="gm-pin" width="' + w + '" height="' + h + '" viewBox="0 0 27 43" aria-hidden="true">' +
-        '<path d="M13.5 0C6.05 0 0 6.05 0 13.5 0 23.63 13.5 43 13.5 43S27 23.63 27 13.5C27 6.05 20.95 0 13.5 0z" fill="' + color + '"/>' +
-        '<circle cx="13.5" cy="13.5" r="5.1" fill="#fff"/>' +
-      '</svg>';
-    icons[key] = L.divIcon({
-      className: "gm-pin-wrap",
-      html: svg,
-      iconSize: [w, h],
-      iconAnchor: [w / 2, h],
-      popupAnchor: [0, -h + 6]
-    });
-    return icons[key];
+    return '<svg class="gm-pin" width="' + w + '" height="' + h + '" viewBox="0 0 27 43" aria-hidden="true">' +
+      '<path d="M13.5 0C6.05 0 0 6.05 0 13.5 0 23.63 13.5 43 13.5 43S27 23.63 27 13.5C27 6.05 20.95 0 13.5 0z" fill="#ea4335"/>' +
+      '<circle cx="13.5" cy="13.5" r="5.1" fill="#fff"/>' +
+    "</svg>";
   }
 
-  function dotIcon() {
-    if (icons.dot) return icons.dot;
-    icons.dot = L.divIcon({
-      className: "gm-pin-wrap",
-      html: '<div class="gm-dot"></div>',
-      iconSize: [18, 18],
-      iconAnchor: [9, 9]
-    });
-    return icons.dot;
+  function el(className, html) {
+    const node = document.createElement("div");
+    node.className = className;
+    node.innerHTML = html;
+    return node;
   }
 
-  function poiIcon(iconName, active) {
-    const key = "poi:" + iconName + (active ? ":a" : "");
-    if (icons[key]) return icons[key];
-    icons[key] = L.divIcon({
-      className: "gm-pin-wrap",
-      html: '<div class="gm-dot poi' + (active ? " is-active" : "") + '">' + GM.icon(iconName) + "</div>",
-      iconSize: [26, 26],
-      iconAnchor: [13, 13]
-    });
-    return icons[key];
+  function pinElement(scale) {
+    return el("gm-pin-wrap", pinSvg(scale));
   }
 
-  function meIcon() {
-    if (icons.me) return icons.me;
-    icons.me = L.divIcon({
-      className: "gm-pin-wrap",
-      html: '<div class="gm-me"></div>',
-      iconSize: [16, 16],
-      iconAnchor: [8, 8]
-    });
-    return icons.me;
+  function dotElement() {
+    return el("gm-pin-wrap", '<div class="gm-dot"></div>');
   }
 
-  function init(el) {
-    map = L.map(el, {
-      center: cfg.center,
+  function poiElement(iconName, active) {
+    return el("gm-pin-wrap", '<div class="gm-dot poi' + (active ? " is-active" : "") + '">' + GM.icon(iconName) + "</div>");
+  }
+
+  function meElement() {
+    return el("gm-pin-wrap", '<div class="gm-me"></div>');
+  }
+
+  function lngLat(latlng) {
+    const lat = latlng.lat != null ? latlng.lat : latlng[0];
+    const lng = latlng.lng != null ? latlng.lng : latlng[1];
+    return [lng, lat];
+  }
+
+  /* ---- init --------------------------------------------------------------- */
+  function init(container) {
+    currentId = readStoredLayer();
+
+    map = new maplibregl.Map({
+      container: container,
+      style: buildStyle(),
+      center: [cfg.center[1], cfg.center[0]],
       zoom: cfg.zoom,
-      zoomControl: false,
-      attributionControl: true,
       minZoom: 3,
       maxZoom: 19,
-      worldCopyJump: true,
-      zoomAnimation: true,
-      preferCanvas: false
+      maxPitch: 70,
+      dragRotate: true,
+      pitchWithRotate: true,
+      antialias: true,
+      attributionControl: false,
+      fadeDuration: 100
     });
-    map.attributionControl.setPosition("bottomleft");
 
-    const stored = readStoredLayer();
-    setBase(stored);
+    map.addControl(new maplibregl.AttributionControl({ compact: true }), "bottom-left");
+    map.addControl(new maplibregl.ScaleControl({ maxWidth: 120, unit: "metric" }), "bottom-left");
 
-    scale = L.control.scale({ position: "bottomleft", metric: true, imperial: false, maxWidth: 120 });
-    scale.addTo(map);
+    applyNightClass();
 
     map.on("click", function (event) {
       closeContextMenu();
-      if (hooks.mapClick) hooks.mapClick(event.latlng, event.originalEvent);
+      if (hooks.mapClick) hooks.mapClick({ lat: event.lngLat.lat, lng: event.lngLat.lng }, event.originalEvent);
     });
+
     map.on("contextmenu", function (event) {
       if (event.originalEvent && event.originalEvent.preventDefault) event.originalEvent.preventDefault();
-      if (hooks.contextMenu) hooks.contextMenu(event.latlng, event.originalEvent);
+      if (hooks.contextMenu) hooks.contextMenu({ lat: event.lngLat.lat, lng: event.lngLat.lng }, event.originalEvent);
     });
-    map.on("dragstart zoomstart", closeContextMenu);
-    map.on("moveend", closeContextMenu);
-    map.getContainer().addEventListener("contextmenu", function (event) { event.preventDefault(); });
+
+    map.getCanvas().addEventListener("contextmenu", function (event) { event.preventDefault(); });
+
+    map.on("movestart", closeContextMenu);
+    map.on("moveend", emitView);
+    map.on("rotate", emitView);
+    map.on("pitch", emitView);
+
+    map.on("load", function () {
+      ready = true;
+      if (GM.buildings) GM.buildings.init(map);
+      addRouteLayers();
+      addMeasureLayers();
+      applyBaseVisibility();
+      if (pending.routes) drawRoutes.apply(null, pending.routes);
+      GM.buildings && GM.buildings.sync();
+      if (hooks.ready) hooks.ready();
+    });
+
+    map.on("error", function (event) {
+      if (event && event.error && /abort/i.test(String(event.error.message || ""))) return;
+    });
 
     return map;
   }
 
+  function emitView() {
+    if (!hooks.viewChange || !map) return;
+    hooks.viewChange({ bearing: map.getBearing(), pitch: map.getPitch(), zoom: map.getZoom() });
+  }
+
+  /* ---- base layers -------------------------------------------------------- */
   function readStoredLayer() {
     try {
       const saved = localStorage.getItem(cfg.storage.layer);
@@ -116,32 +171,399 @@ GM.mapctrl = (function () {
     return "standard";
   }
 
-  function makeLayer(def) {
-    return L.tileLayer(def.url, {
-      maxZoom: 19,
-      maxNativeZoom: def.maxZoom,
-      minZoom: 3,
-      attribution: def.attribution,
-      className: def.night ? "tiles-night" : "",
-      crossOrigin: true,
-      detectRetina: false
+  function findBase(id) {
+    return cfg.baseLayers.filter(function (l) { return l.id === id; })[0] || cfg.baseLayers[0];
+  }
+
+  function applyBaseVisibility() {
+    if (!map) return;
+    cfg.baseLayers.forEach(function (def) {
+      if (map.getLayer("base-" + def.id)) {
+        map.setLayoutProperty("base-" + def.id, "visibility", def.id === currentId ? "visible" : "none");
+      }
     });
   }
 
+  function applyNightClass() {
+    const def = findBase(currentId);
+    const container = map && map.getContainer();
+    if (container) container.classList.toggle("map-night", !!def.night);
+  }
+
   function setBase(id) {
-    const def = cfg.baseLayers.filter(function (l) { return l.id === id; })[0] || cfg.baseLayers[0];
-    if (current) map.removeLayer(current);
-    if (!baseLayers[def.id]) baseLayers[def.id] = makeLayer(def);
-    current = baseLayers[def.id];
+    const def = findBase(id);
     currentId = def.id;
-    current.addTo(map);
-    current.bringToBack();
+    if (ready) {
+      applyBaseVisibility();
+      applyNightClass();
+    }
     try { localStorage.setItem(cfg.storage.layer, def.id); } catch (error) { /* ignore */ }
     return def;
   }
 
   function currentBase() {
-    return cfg.baseLayers.filter(function (l) { return l.id === currentId; })[0] || cfg.baseLayers[0];
+    return findBase(currentId);
+  }
+
+  /* ---- pins --------------------------------------------------------------- */
+  function removeMarker(kind) {
+    if (markers[kind]) {
+      markers[kind].remove();
+      markers[kind] = null;
+    }
+  }
+
+  function setPin(kind, latlng, options) {
+    options = options || {};
+    removeMarker(kind);
+    if (!latlng) return null;
+
+    let element;
+    let anchor = "bottom";
+    if (kind === "origin") { element = dotElement(); anchor = "center"; }
+    else if (kind === "me") { element = meElement(); anchor = "center"; }
+    else element = pinElement(1);
+
+    const marker = new maplibregl.Marker({ element: element, anchor: anchor, draggable: !!options.draggable })
+      .setLngLat(lngLat(latlng))
+      .addTo(map);
+
+    if (options.draggable && options.onDragEnd) {
+      marker.on("dragend", function () { options.onDragEnd(marker.getLngLat()); });
+    }
+
+    markers[kind] = marker;
+    return marker;
+  }
+
+  function clearPins() {
+    ["dest", "origin", "me"].forEach(removeMarker);
+  }
+
+  function setMe(latlng, accuracyMeters) {
+    setPin("me", latlng);
+    if (accuracyMeters) {
+      const ring = circlePolygon(latlng, accuracyMeters);
+      if (!map.getSource("accuracy")) {
+        map.addSource("accuracy", { type: "geojson", data: ring });
+        map.addLayer({
+          id: "accuracy-fill",
+          type: "fill",
+          source: "accuracy",
+          paint: { "fill-color": "#1a73e8", "fill-opacity": 0.12 }
+        });
+        map.addLayer({
+          id: "accuracy-line",
+          type: "line",
+          source: "accuracy",
+          paint: { "line-color": "#1a73e8", "line-opacity": 0.4, "line-width": 1 }
+        });
+      } else {
+        map.getSource("accuracy").setData(ring);
+      }
+    }
+  }
+
+  function clearMe() {
+    removeMarker("me");
+    ["accuracy-fill", "accuracy-line"].forEach(function (id) {
+      if (map.getLayer(id)) map.removeLayer(id);
+    });
+    if (map.getSource("accuracy")) map.removeSource("accuracy");
+  }
+
+  function circlePolygon(center, radiusMeters) {
+    const points = [];
+    const lat = center.lat != null ? center.lat : center[0];
+    const lng = center.lng != null ? center.lng : center[1];
+    for (let i = 0; i <= 64; i += 1) {
+      const angle = (i / 64) * Math.PI * 2;
+      const dLat = (radiusMeters * Math.cos(angle)) / 111320;
+      const dLng = (radiusMeters * Math.sin(angle)) / (111320 * Math.cos((lat * Math.PI) / 180));
+      points.push([lng + dLng, lat + dLat]);
+    }
+    return {
+      type: "FeatureCollection",
+      features: [{ type: "Feature", properties: {}, geometry: { type: "Polygon", coordinates: [points] } }]
+    };
+  }
+
+  /* ---- result markers ----------------------------------------------------- */
+  function clearResults() {
+    results.forEach(function (marker) { marker.remove(); });
+    results.clear();
+  }
+
+  function showResults(items, onSelect) {
+    clearResults();
+    items.forEach(function (item, index) {
+      const element = pinElement(index === 0 ? 1.05 : 0.85);
+      const marker = new maplibregl.Marker({ element: element, anchor: "bottom" })
+        .setLngLat([item.lon, item.lat])
+        .addTo(map);
+      element.addEventListener("click", function (event) {
+        event.stopPropagation();
+        if (onSelect) onSelect(item, index);
+      });
+      results.set(item.id, marker);
+    });
+  }
+
+  function focusResult(id) {
+    const marker = results.get(id);
+    if (!marker) return false;
+    results.forEach(function (other, key) {
+      const node = other.getElement();
+      node.innerHTML = pinSvg(key === id ? 1.05 : 0.85);
+      node.classList.toggle("is-raised", key === id);
+    });
+    return true;
+  }
+
+  /* ---- POI markers -------------------------------------------------------- */
+  function clearPois() {
+    pois.forEach(function (marker) { marker.remove(); });
+    pois.clear();
+  }
+
+  function showPois(items) {
+    clearPois();
+    items.forEach(function (item) {
+      const element = poiElement(item.icon || "pin", false);
+      const marker = new maplibregl.Marker({ element: element, anchor: "center" })
+        .setLngLat([item.lon, item.lat])
+        .addTo(map);
+      marker._gmItem = item;
+      element.addEventListener("click", function (event) {
+        event.stopPropagation();
+        if (hooks.poiSelect) hooks.poiSelect(item);
+      });
+      pois.set(item.id, marker);
+    });
+  }
+
+  function focusPoi(item) {
+    pois.forEach(function (marker, id) {
+      const data = marker._gmItem;
+      const node = marker.getElement();
+      const next = poiElement((data && data.icon) || "pin", id === item.id);
+      node.innerHTML = next.innerHTML;
+    });
+  }
+
+  /* ---- routes ------------------------------------------------------------- */
+  function addRouteLayers() {
+    if (map.getSource("route")) return;
+    map.addSource("route", { type: "geojson", data: emptyFC(), lineMetrics: true });
+
+    map.addLayer({
+      id: "route-casing",
+      type: "line",
+      source: "route",
+      filter: ["all", ["==", ["get", "active"], true], ["!=", ["get", "mode"], "foot"]],
+      layout: { "line-cap": "round", "line-join": "round" },
+      paint: { "line-color": "#ffffff", "line-width": 11 }
+    });
+
+    map.addLayer({
+      id: "route-alt",
+      type: "line",
+      source: "route",
+      filter: ["==", ["get", "active"], false],
+      layout: { "line-cap": "round", "line-join": "round" },
+      paint: { "line-color": "#a6adb8", "line-width": 5, "line-opacity": 0.9 }
+    });
+
+    map.addLayer({
+      id: "route-main",
+      type: "line",
+      source: "route",
+      filter: ["all", ["==", ["get", "active"], true], ["!=", ["get", "mode"], "foot"]],
+      layout: { "line-cap": "round", "line-join": "round" },
+      paint: { "line-color": "#1a73e8", "line-width": 6 }
+    });
+
+    map.addLayer({
+      id: "route-walk",
+      type: "line",
+      source: "route",
+      filter: ["all", ["==", ["get", "active"], true], ["==", ["get", "mode"], "foot"]],
+      layout: { "line-cap": "round", "line-join": "round" },
+      paint: { "line-color": "#1a73e8", "line-width": 5, "line-dasharray": [0.15, 1.6] }
+    });
+
+    map.on("click", "route-alt", function (event) {
+      if (hooks.routeSelect && event.features && event.features.length) {
+        hooks.routeSelect(event.features[0].properties.index);
+      }
+    });
+    map.on("mouseenter", "route-alt", function () { map.getCanvas().style.cursor = "pointer"; });
+    map.on("mouseleave", "route-alt", function () { map.getCanvas().style.cursor = ""; });
+  }
+
+  function drawRoutes(data, activeIndex, mode) {
+    if (!map || !map.getSource("route")) {
+      pending.routes = [data, activeIndex, mode];
+      return;
+    }
+    route.data = data;
+    route.active = activeIndex || 0;
+    route.mode = mode || "car";
+
+    const features = data.routes.map(function (r, index) {
+      return {
+        type: "Feature",
+        properties: {
+          index: index,
+          active: index === route.active,
+          mode: route.mode
+        },
+        geometry: { type: "LineString", coordinates: r.geometry.coordinates }
+      };
+    });
+
+    map.getSource("route").setData({ type: "FeatureCollection", features: features });
+    fitRoute([80, 80]);
+  }
+
+  function clearRoutes() {
+    route.data = null;
+    pending.routes = null;
+    if (map && map.getSource("route")) map.getSource("route").setData(emptyFC());
+  }
+
+  function fitRoute(padding) {
+    if (!route.data) return;
+    const bounds = new maplibregl.LngLatBounds();
+    route.data.routes.forEach(function (r) {
+      r.geometry.coordinates.forEach(function (pair) { bounds.extend(pair); });
+    });
+    if (bounds.isEmpty && bounds.isEmpty()) return;
+    map.fitBounds(bounds, { padding: padding || 80, maxZoom: 17, duration: 900 });
+  }
+
+  /* ---- measuring ---------------------------------------------------------- */
+  function addMeasureLayers() {
+    if (map.getSource("measure")) return;
+    map.addSource("measure", { type: "geojson", data: emptyFC() });
+    map.addLayer({
+      id: "measure-line",
+      type: "line",
+      source: "measure",
+      filter: ["==", ["geometry-type"], "LineString"],
+      paint: { "line-color": "#202124", "line-width": 3, "line-dasharray": [2, 2] }
+    });
+    map.addLayer({
+      id: "measure-points",
+      type: "circle",
+      source: "measure",
+      filter: ["==", ["geometry-type"], "Point"],
+      paint: {
+        "circle-radius": 5,
+        "circle-color": "#ffffff",
+        "circle-stroke-color": "#202124",
+        "circle-stroke-width": 2
+      }
+    });
+  }
+
+  function paintMeasure() {
+    if (!map || !map.getSource("measure")) return;
+    const features = measureState.points.map(function (point) {
+      return {
+        type: "Feature",
+        properties: {},
+        geometry: { type: "Point", coordinates: point }
+      };
+    });
+    if (measureState.points.length > 1) {
+      features.push({
+        type: "Feature",
+        properties: {},
+        geometry: { type: "LineString", coordinates: measureState.points }
+      });
+    }
+    map.getSource("measure").setData({ type: "FeatureCollection", features: features });
+  }
+
+  function startMeasure(latlng) {
+    stopMeasure();
+    measureState.on = true;
+    if (latlng) addMeasurePoint(latlng);
+  }
+
+  function addMeasurePoint(latlng) {
+    if (!measureState.on) return;
+    measureState.points.push(lngLat(latlng));
+    paintMeasure();
+  }
+
+  function measureTotal() {
+    let total = 0;
+    for (let i = 1; i < measureState.points.length; i += 1) {
+      const a = measureState.points[i - 1];
+      const b = measureState.points[i];
+      total += GM.util.haversine([a[1], a[0]], [b[1], b[0]]);
+    }
+    return total;
+  }
+
+  function stopMeasure() {
+    measureState.on = false;
+    measureState.points = [];
+    paintMeasure();
+  }
+
+  /* ---- view --------------------------------------------------------------- */
+  function fitBounds(bounds, padding) {
+    if (!bounds) return;
+    map.fitBounds(bounds, { padding: padding || 80, maxZoom: 17, duration: 900 });
+  }
+
+  function fitItems(items, padding) {
+    if (!items.length) return;
+    const bounds = new maplibregl.LngLatBounds();
+    items.forEach(function (item) { bounds.extend([item.lon, item.lat]); });
+    const pad = padding && padding.length ? padding[0] : padding || 80;
+    map.fitBounds(bounds, { padding: pad * 1.4, maxZoom: 16, duration: 900 });
+  }
+
+  function flyTo(lat, lon, zoom) {
+    map.flyTo({
+      center: [lon, lat],
+      zoom: zoom || Math.max(map.getZoom(), 15),
+      duration: 1000,
+      essential: true
+    });
+  }
+
+  function setView(lat, lon, zoom) {
+    map.jumpTo({ center: [lon, lat], zoom: zoom || map.getZoom() });
+  }
+
+  function project(latlng) {
+    return map.project(lngLat(latlng));
+  }
+
+  /* ---- 3D ---------------------------------------------------------------- */
+  function is3D() {
+    return !!map && map.getPitch() >= 20;
+  }
+
+  function set3D(on) {
+    if (!map) return;
+    map.easeTo({ pitch: on ? 55 : 0, duration: 800 });
+    if (on && GM.buildings) GM.buildings.refresh(true);
+    return on;
+  }
+
+  function toggle3D() {
+    return set3D(!is3D());
+  }
+
+  function resetNorth() {
+    if (!map) return;
+    map.easeTo({ bearing: 0, duration: 600 });
   }
 
   function closeContextMenu() {
@@ -152,263 +574,10 @@ GM.mapctrl = (function () {
     }
   }
 
-  function setPin(kind, latlng, opts) {
-    opts = opts || {};
-    if (markers[kind] && map.hasLayer(markers[kind])) map.removeLayer(markers[kind]);
-    if (!latlng) { markers[kind] = null; return null; }
-    const ll = L.latLng(latlng.lat != null ? latlng.lat : latlng[0], latlng.lng != null ? latlng.lng : latlng[1]);
-    let marker;
-    if (kind === "origin") marker = L.marker(ll, { icon: dotIcon(), zIndexOffset: 400 });
-    else if (kind === "me") marker = L.marker(ll, { icon: meIcon(), zIndexOffset: 600 });
-    else marker = L.marker(ll, { icon: icon("dest", 1), zIndexOffset: 500, draggable: !!opts.draggable });
-    marker.addTo(map);
-    if (opts.draggable && opts.onDragEnd) {
-      marker.on("dragend", function () { opts.onDragEnd(marker.getLatLng()); });
-    }
-    markers[kind] = marker;
-    return marker;
-  }
-
-  function clearPins() {
-    Object.keys(markers).forEach(function (k) {
-      if (markers[k]) { map.removeLayer(markers[k]); markers[k] = null; }
-    });
-  }
-
-  function setMe(latlng, accuracyMeters) {
-    if (accuracy.circle) { map.removeLayer(accuracy.circle); accuracy.circle = null; }
-    if (!latlng) return;
-    setPin("me", latlng);
-    if (accuracyMeters) {
-      accuracy.circle = L.circle(latlng, {
-        radius: accuracyMeters,
-        color: "#1a73e8",
-        weight: 1,
-        opacity: .4,
-        fillColor: "#1a73e8",
-        fillOpacity: .12,
-        interactive: false
-      }).addTo(map);
-    }
-  }
-
-  function clearMe() {
-    if (markers.me) { map.removeLayer(markers.me); markers.me = null; }
-    if (accuracy.circle) { map.removeLayer(accuracy.circle); accuracy.circle = null; }
-  }
-
-  /* ---- result markers ---------------------------------------------------- */
-  function clearResults() {
-    overlays.results.forEach(function (marker) { map.removeLayer(marker); });
-    overlays.results.clear();
-  }
-
-  function showResults(items, onSelect) {
-    clearResults();
-    items.forEach(function (item, index) {
-      const marker = L.marker([item.lat, item.lon], {
-        icon: icon(index === 0 ? "active" : "plain", index === 0 ? 1 : 0.85),
-        zIndexOffset: 300 - index,
-        riseOnHover: true
-      }).addTo(map);
-      marker.on("click", function () {
-        if (onSelect) onSelect(item, index);
-      });
-      overlays.results.set(item.id, marker);
-    });
-  }
-
-  function focusResult(id) {
-    const marker = overlays.results.get(id);
-    if (!marker) return false;
-    marker.setIcon(icon("active", 1.05));
-    marker.setZIndexOffset(450);
-    overlays.results.forEach(function (other, key) {
-      if (key !== id) {
-        other.setIcon(icon("plain", 0.85));
-        other.setZIndexOffset(300);
-      }
-    });
-    return true;
-  }
-
-  /* ---- POI markers ------------------------------------------------------- */
-  function clearPois() {
-    overlays.pois.forEach(function (marker) { map.removeLayer(marker); });
-    overlays.pois.clear();
-    overlays.activeId = null;
-  }
-
-  function showPois(items) {
-    clearPois();
-    items.forEach(function (item) {
-      const marker = L.marker([item.lat, item.lon], {
-        icon: poiIcon(item.icon || "pin", false),
-        zIndexOffset: 200,
-        riseOnHover: true
-      }).addTo(map);
-      marker._gmItem = item;
-      marker.on("click", function () {
-        if (hooks.poiSelect) hooks.poiSelect(item);
-      });
-      overlays.pois.set(item.id, marker);
-    });
-  }
-
-  function focusPoi(item) {
-    overlays.pois.forEach(function (marker, id) {
-      const isActive = id === item.id;
-      marker.setIcon(poiIcon(marker._gmItem.icon || "pin", isActive));
-      marker.setZIndexOffset(isActive ? 260 : 200);
-    });
-  }
-
-  /* ---- routes ------------------------------------------------------------ */
-  function clearRoutes() {
-    routes.layers.forEach(function (layer) {
-      if (map.hasLayer(layer)) map.removeLayer(layer);
-    });
-    routes.layers = [];
-    routes.data = null;
-    routes.active = 0;
-  }
-
-  function routeStyle(index, mode, active) {
-    const walking = mode === "foot";
-    const color = active ? "#1a73e8" : "#a6adb8";
-    const dash = walking ? "0.1 11" : null;
-    return {
-      color: color,
-      weight: active ? 6 : 5,
-      opacity: active ? 1 : .85,
-      lineCap: walking ? "round" : "round",
-      lineJoin: "round",
-      dashArray: dash,
-      interactive: !active
-    };
-  }
-
-  function drawRoutes(data, activeIndex, mode) {
-    clearRoutes();
-    routes.data = data;
-    routes.active = activeIndex || 0;
-    const order = data.routes.map(function (_, i) { return i; });
-    order.sort(function (a, b) {
-      if (a === routes.active) return 1;
-      if (b === routes.active) return -1;
-      return 0;
-    });
-
-    order.forEach(function (index) {
-      const route = data.routes[index];
-      const coords = route.geometry.coordinates.map(function (pair) { return [pair[1], pair[0]]; });
-      const active = index === routes.active;
-      if (active) {
-        const casing = L.polyline(coords, {
-          color: mode === "foot" ? "#ffffff" : "#ffffff",
-          weight: 11,
-          opacity: 1,
-          lineCap: "round",
-          lineJoin: "round",
-          interactive: false
-        }).addTo(map);
-        routes.layers.push(casing);
-      }
-      const line = L.polyline(coords, routeStyle(index, mode, active)).addTo(map);
-      if (index !== routes.active) {
-        line.on("click", function () {
-          if (hooks.routeSelect) hooks.routeSelect(index);
-        });
-        line.on("mouseover", function () { line.setStyle({ weight: 7, opacity: 1 }); });
-        line.on("mouseout", function () { line.setStyle({ weight: 5, opacity: .85 }); });
-      }
-      routes.layers.push(line);
-    });
-
-    return routes.layers;
-  }
-
-  function fitRoute(padding) {
-    if (!routes.data) return;
-    const bounds = L.latLngBounds([]);
-    routes.data.routes.forEach(function (route) {
-      route.geometry.coordinates.forEach(function (pair) { bounds.extend([pair[1], pair[0]]); });
-    });
-    if (bounds.isValid()) fitBounds(bounds, padding);
-  }
-
-  /* ---- measurement ------------------------------------------------------- */
-  let measureState = { on: false, points: [], line: null, marks: [] };
-
-  function startMeasure(latlng) {
-    stopMeasure();
-    measureState.on = true;
-    if (latlng) addMeasurePoint(latlng);
-  }
-
-  function addMeasurePoint(latlng) {
-    if (!measureState.on) return;
-    const point = [latlng.lat, latlng.lng];
-    measureState.points.push(point);
-    const mark = L.marker(point, {
-      icon: L.divIcon({ className: "gm-pin-wrap", html: '<div class="gm-measure-pt"></div>', iconSize: [10, 10], iconAnchor: [5, 5] }),
-      interactive: false
-    }).addTo(map);
-    measureState.marks.push(mark);
-    if (!measureState.line) {
-      measureState.line = L.polyline(measureState.points, {
-        color: "#202124",
-        weight: 3,
-        dashArray: "6 6",
-        interactive: false
-      }).addTo(map);
-    } else {
-      measureState.line.setLatLngs(measureState.points);
-    }
-  }
-
-  function measureTotal() {
-    let total = 0;
-    for (let i = 1; i < measureState.points.length; i += 1) {
-      total += GM.util.haversine(measureState.points[i - 1], measureState.points[i]);
-    }
-    return total;
-  }
-
-  function stopMeasure() {
-    measureState.marks.forEach(function (mark) { if (map.hasLayer(mark)) map.removeLayer(mark); });
-    if (measureState.line && map.hasLayer(measureState.line)) map.removeLayer(measureState.line);
-    measureState = { on: false, points: [], line: null, marks: [] };
-  }
-
-  function isMeasuring() {
-    return measureState.on;
-  }
-
-  /* ---- view helpers ------------------------------------------------------ */
-  function fitBounds(bounds, padding) {
-    if (!bounds) return;
-    const opts = { padding: padding || [60, 60], maxZoom: 17, animate: true };
-    if (L.latLngBounds(bounds).isValid()) map.fitBounds(bounds, opts);
-  }
-
-  function fitItems(items, padding) {
-    if (!items.length) return;
-    const bounds = L.latLngBounds(items.map(function (i) { return [i.lat, i.lon]; }));
-    fitBounds(bounds.pad(0.25), padding);
-  }
-
-  function flyTo(lat, lon, zoom) {
-    map.flyTo([lat, lon], zoom || Math.max(map.getZoom(), 15), { duration: 1.1 });
-  }
-
-  function setView(lat, lon, zoom) {
-    map.setView([lat, lon], zoom || map.getZoom());
-  }
-
   return {
     init: init,
     map: function () { return map; },
+    project: project,
     setBase: setBase,
     currentBase: currentBase,
     setPin: setPin,
@@ -428,17 +597,23 @@ GM.mapctrl = (function () {
     fitBounds: fitBounds,
     flyTo: flyTo,
     setView: setView,
+    is3D: is3D,
+    set3D: set3D,
+    toggle3D: toggle3D,
+    resetNorth: resetNorth,
     closeContextMenu: closeContextMenu,
     onMapClick: function (fn) { hooks.mapClick = fn; },
     onContextMenu: function (fn) { hooks.contextMenu = fn; },
     onRouteSelect: function (fn) { hooks.routeSelect = fn; },
     onPoiSelect: function (fn) { hooks.poiSelect = fn; },
+    onViewChange: function (fn) { hooks.viewChange = fn; },
+    onReady: function (fn) { hooks.ready = fn; if (ready) fn(); },
     measure: {
       start: startMeasure,
       add: addMeasurePoint,
       total: measureTotal,
       stop: stopMeasure,
-      isOn: isMeasuring
+      isOn: function () { return measureState.on; }
     }
   };
 })();
